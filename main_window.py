@@ -403,6 +403,7 @@ class ParameterPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._current_node = None
+        self._updating_controls = False  # 防止循环更新的标志
         self._init_ui()
     
     def _init_ui(self):
@@ -490,35 +491,68 @@ class ParameterPanel(QWidget):
     
     def set_node(self, node):
         """设置当前节点"""
-        self._current_node = node
-        self._update_parameter_panel()
+        try:
+            self._current_node = node
+            self._update_parameter_panel()
+        except Exception as e:
+            print(f"Error in set_node: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def _clear_content_layout(self):
+        """安全清除内容布局"""
+        try:
+            # 从后往前清除
+            while self._content_layout.count() > 0:
+                item = self._content_layout.takeAt(0)
+                if item:
+                    widget = item.widget()
+                    if widget:
+                        widget.setParent(None)
+                        widget.deleteLater()
+        except Exception as e:
+            print(f"Error in _clear_content_layout: {e}")
     
     def _update_parameter_panel(self):
         """更新参数面板"""
-        # 清除现有内容
-        for i in reversed(range(self._content_layout.count())):
-            self._content_layout.itemAt(i).widget().setParent(None)
-        
-        if self._current_node is None:
-            # 显示提示
-            self._hint_label = QLabel("请选择一个节点\n以设置参数")
-            self._hint_label.setFont(QFont("Microsoft YaHei", 10))
-            self._hint_label.setAlignment(Qt.AlignCenter)
-            self._hint_label.setStyleSheet("color: #888;")
-            self._content_layout.addWidget(self._hint_label)
-            return
-        
-        # 显示节点名称
-        node_name = QLabel(f"节点: {self._current_node.title}")
-        node_name.setFont(QFont("Microsoft YaHei", 11, QFont.Bold))
-        self._content_layout.addWidget(node_name)
-        
-        # 获取参数
-        params = self._current_node.get_parameters()
-        
-        # 创建参数控件
-        for param_name, param_value in params.items():
-            group = QGroupBox(self._get_param_display_name(param_name))
+        try:
+            # 安全清除现有内容
+            self._clear_content_layout()
+            
+            if self._current_node is None:
+                # 显示提示
+                hint_label = QLabel("请选择一个节点\n以设置参数")
+                hint_label.setFont(QFont("Microsoft YaHei", 10))
+                hint_label.setAlignment(Qt.AlignCenter)
+                hint_label.setStyleSheet("color: #888;")
+                self._content_layout.addWidget(hint_label)
+                return
+            
+            # 显示节点名称
+            node_name = QLabel(f"节点: {self._current_node.title}")
+            node_name.setFont(QFont("Microsoft YaHei", 11, QFont.Bold))
+            self._content_layout.addWidget(node_name)
+            
+            # 获取参数
+            params = self._current_node.get_parameters()
+            
+            # 创建参数控件
+            for param_name, param_value in params.items():
+                self._create_param_control(param_name, param_value)
+            
+            # 添加伸缩项
+            self._content_layout.addStretch()
+            
+        except Exception as e:
+            print(f"Error in _update_parameter_panel: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def _create_param_control(self, param_name, param_value):
+        """创建参数控件"""
+        try:
+            display_name = self._get_param_display_name(param_name)
+            group = QGroupBox(display_name)
             form_layout = QFormLayout(group)
             
             if isinstance(param_value, int):
@@ -526,62 +560,107 @@ class ParameterPanel(QWidget):
                 spinbox = QSpinBox()
                 spinbox.setRange(1, 99)
                 spinbox.setValue(param_value)
-                spinbox.valueChanged.connect(
-                    lambda v, name=param_name: self._on_param_changed(name, v)
-                )
+                
+                # 使用functools.partial代替lambda，避免闭包问题
+                from functools import partial
+                callback = partial(self._on_int_param_changed, param_name)
+                spinbox.valueChanged.connect(callback)
+                
                 form_layout.addRow("值:", spinbox)
                 
             elif isinstance(param_value, float):
-                # 浮点数参数，使用滑块和数值框
+                # 浮点数参数
                 if param_name == "weight":
-                    # 权重参数，范围0-1
-                    slider = QSlider(Qt.Horizontal)
-                    slider.setRange(0, 100)
-                    slider.setValue(int(param_value * 100))
-                    
-                    spinbox = QDoubleSpinBox()
-                    spinbox.setRange(0, 1)
-                    spinbox.setSingleStep(0.01)
-                    spinbox.setDecimals(2)
-                    spinbox.setValue(param_value)
-                    
-                    # 同步滑块和数值框
-                    slider.valueChanged.connect(
-                        lambda v, sb=spinbox: sb.setValue(v / 100.0)
-                    )
-                    spinbox.valueChanged.connect(
-                        lambda v, sl=slider: sl.setValue(int(v * 100))
-                    )
-                    
-                    # 应用到节点
-                    spinbox.valueChanged.connect(
-                        lambda v, name=param_name: self._on_param_changed(name, v)
-                    )
-                    
-                    form_layout.addRow("权重:", spinbox)
-                    form_layout.addRow("滑块:", slider)
-                    
+                    # 权重参数，范围0-1，使用滑块和数值框
+                    self._create_weight_control(form_layout, param_name, param_value)
                 else:
                     # 其他浮点数参数
-                    spinbox = QDoubleSpinBox()
-                    if param_name == "gamma":
-                        spinbox.setRange(0.1, 10)
-                        spinbox.setSingleStep(0.1)
-                    elif param_name == "sigma_x":
-                        spinbox.setRange(0, 10)
-                        spinbox.setSingleStep(0.5)
-                    
-                    spinbox.setDecimals(2)
-                    spinbox.setValue(param_value)
-                    spinbox.valueChanged.connect(
-                        lambda v, name=param_name: self._on_param_changed(name, v)
-                    )
-                    form_layout.addRow("值:", spinbox)
+                    self._create_float_control(form_layout, param_name, param_value)
             
             self._content_layout.addWidget(group)
-        
-        # 添加伸缩项
-        self._content_layout.addStretch()
+            
+        except Exception as e:
+            print(f"Error in _create_param_control: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def _create_weight_control(self, form_layout, param_name, param_value):
+        """创建权重参数控件（带滑块）"""
+        try:
+            slider = QSlider(Qt.Horizontal)
+            slider.setRange(0, 100)
+            slider.setValue(int(param_value * 100))
+            
+            spinbox = QDoubleSpinBox()
+            spinbox.setRange(0, 1)
+            spinbox.setSingleStep(0.01)
+            spinbox.setDecimals(2)
+            spinbox.setValue(param_value)
+            
+            # 使用内部类来管理控件状态，避免闭包问题
+            from functools import partial
+            
+            # 滑块改变时更新数值框
+            def on_slider_changed(value):
+                if not self._updating_controls:
+                    self._updating_controls = True
+                    try:
+                        spinbox.blockSignals(True)
+                        spinbox.setValue(value / 100.0)
+                    finally:
+                        spinbox.blockSignals(False)
+                        self._updating_controls = False
+            
+            # 数值框改变时更新滑块
+            def on_spinbox_changed(value):
+                if not self._updating_controls:
+                    self._updating_controls = True
+                    try:
+                        slider.blockSignals(True)
+                        slider.setValue(int(value * 100))
+                    finally:
+                        slider.blockSignals(False)
+                        self._updating_controls = False
+                    
+                    # 应用到节点
+                    self._on_float_param_changed(param_name, value)
+            
+            slider.valueChanged.connect(on_slider_changed)
+            spinbox.valueChanged.connect(on_spinbox_changed)
+            
+            form_layout.addRow("权重:", spinbox)
+            form_layout.addRow("滑块:", slider)
+            
+        except Exception as e:
+            print(f"Error in _create_weight_control: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def _create_float_control(self, form_layout, param_name, param_value):
+        """创建浮点数参数控件"""
+        try:
+            spinbox = QDoubleSpinBox()
+            if param_name == "gamma":
+                spinbox.setRange(0.1, 10)
+                spinbox.setSingleStep(0.1)
+            elif param_name == "sigma_x":
+                spinbox.setRange(0, 10)
+                spinbox.setSingleStep(0.5)
+            
+            spinbox.setDecimals(2)
+            spinbox.setValue(param_value)
+            
+            # 使用functools.partial代替lambda
+            from functools import partial
+            callback = partial(self._on_float_param_changed, param_name)
+            spinbox.valueChanged.connect(callback)
+            
+            form_layout.addRow("值:", spinbox)
+            
+        except Exception as e:
+            print(f"Error in _create_float_control: {e}")
+            import traceback
+            traceback.print_exc()
     
     def _get_param_display_name(self, param_name):
         """获取参数的显示名称"""
@@ -593,10 +672,21 @@ class ParameterPanel(QWidget):
         }
         return name_map.get(param_name, param_name)
     
-    def _on_param_changed(self, param_name, value):
-        """参数改变时的处理"""
-        if self._current_node:
-            self._current_node.set_parameters({param_name: value})
+    def _on_int_param_changed(self, param_name, value):
+        """整数参数改变时的处理"""
+        try:
+            if self._current_node:
+                self._current_node.set_parameters({param_name: value})
+        except Exception as e:
+            print(f"Error in _on_int_param_changed: {e}")
+    
+    def _on_float_param_changed(self, param_name, value):
+        """浮点数参数改变时的处理"""
+        try:
+            if self._current_node:
+                self._current_node.set_parameters({param_name: value})
+        except Exception as e:
+            print(f"Error in _on_float_param_changed: {e}")
 
 
 class MainWindow(QMainWindow):
@@ -743,6 +833,8 @@ class MainWindow(QMainWindow):
     
     def _create_menu_bar(self):
         """创建菜单栏"""
+        from functools import partial
+        
         menu_bar = self.menuBar()
         
         # 文件菜单
@@ -776,17 +868,17 @@ class MainWindow(QMainWindow):
         
         # 添加高斯滤波节点
         add_gaussian_action = QAction("高斯滤波(&G)", self)
-        add_gaussian_action.triggered.connect(lambda: self._add_node("gaussian_blur"))
+        add_gaussian_action.triggered.connect(partial(self._add_node, "gaussian_blur"))
         add_node_menu.addAction(add_gaussian_action)
         
         # 添加边缘增强节点
         add_sobel_action = QAction("边缘增强(&E)", self)
-        add_sobel_action.triggered.connect(lambda: self._add_node("sobel_edge_enhancement"))
+        add_sobel_action.triggered.connect(partial(self._add_node, "sobel_edge_enhancement"))
         add_node_menu.addAction(add_sobel_action)
         
         # 添加Gamma变换节点
         add_gamma_action = QAction("Gamma变换(&T)", self)
-        add_gamma_action.triggered.connect(lambda: self._add_node("gamma_correction"))
+        add_gamma_action.triggered.connect(partial(self._add_node, "gamma_correction"))
         add_node_menu.addAction(add_gamma_action)
         
         edit_menu.addSeparator()
@@ -806,20 +898,22 @@ class MainWindow(QMainWindow):
     
     def _create_tool_bar(self):
         """创建工具栏"""
+        from functools import partial
+        
         tool_bar = self.addToolBar("主要工具")
         tool_bar.setMovable(False)
         
         # 添加节点按钮
         add_gaussian_btn = QPushButton("高斯滤波")
-        add_gaussian_btn.clicked.connect(lambda: self._add_node("gaussian_blur"))
+        add_gaussian_btn.clicked.connect(partial(self._add_node, "gaussian_blur"))
         tool_bar.addWidget(add_gaussian_btn)
         
         add_sobel_btn = QPushButton("边缘增强")
-        add_sobel_btn.clicked.connect(lambda: self._add_node("sobel_edge_enhancement"))
+        add_sobel_btn.clicked.connect(partial(self._add_node, "sobel_edge_enhancement"))
         tool_bar.addWidget(add_sobel_btn)
         
         add_gamma_btn = QPushButton("Gamma变换")
-        add_gamma_btn.clicked.connect(lambda: self._add_node("gamma_correction"))
+        add_gamma_btn.clicked.connect(partial(self._add_node, "gamma_correction"))
         tool_bar.addWidget(add_gamma_btn)
         
         tool_bar.addSeparator()
@@ -848,102 +942,167 @@ class MainWindow(QMainWindow):
     
     def _init_default_nodes(self):
         """初始化默认节点"""
-        # 创建三个默认节点，按照默认处理顺序：高斯滤波 -> 边缘增强 -> Gamma变换
-        
-        # 高斯滤波节点
-        gaussian_node = self._add_node("gaussian_blur")
-        if gaussian_node:
-            gaussian_node.graphics_node.setPos(-300, -50)
-        
-        # 边缘增强节点
-        sobel_node = self._add_node("sobel_edge_enhancement")
-        if sobel_node:
-            sobel_node.graphics_node.setPos(-50, 0)
-        
-        # Gamma变换节点
-        gamma_node = self._add_node("gamma_correction")
-        if gamma_node:
-            gamma_node.graphics_node.setPos(200, -50)
-        
-        # 连接节点
-        # 高斯滤波 -> 边缘增强
-        if gaussian_node and sobel_node:
-            self._connect_nodes(gaussian_node, sobel_node)
-        
-        # 边缘增强 -> Gamma变换
-        if sobel_node and gamma_node:
-            self._connect_nodes(sobel_node, gamma_node)
+        try:
+            # 创建三个默认节点，按照默认处理顺序：高斯滤波 -> 边缘增强 -> Gamma变换
+            # 注意：在初始化阶段，视图可能还没有完全准备好，所以直接使用固定位置
+            
+            # 高斯滤波节点
+            gaussian_node = self._create_node_with_position("gaussian_blur", QPointF(-300, -50))
+            
+            # 边缘增强节点
+            sobel_node = self._create_node_with_position("sobel_edge_enhancement", QPointF(-50, 0))
+            
+            # Gamma变换节点
+            gamma_node = self._create_node_with_position("gamma_correction", QPointF(200, -50))
+            
+            # 连接节点
+            # 高斯滤波 -> 边缘增强
+            if gaussian_node and sobel_node:
+                self._connect_nodes(gaussian_node, sobel_node)
+            
+            # 边缘增强 -> Gamma变换
+            if sobel_node and gamma_node:
+                self._connect_nodes(sobel_node, gamma_node)
+                
+        except Exception as e:
+            print(f"Error in _init_default_nodes: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def _create_node_with_position(self, node_type, position):
+        """创建节点并设置位置（用于初始化阶段）"""
+        try:
+            from nodes import create_node
+            
+            # 创建节点
+            node = create_node(node_type, self._scene)
+            
+            if node:
+                # 设置位置
+                node.graphics_node.setPos(position)
+                
+                # 添加到列表
+                self._nodes.append(node)
+                self._scene.nodes.append(node)
+                
+                return node
+            
+            return None
+            
+        except Exception as e:
+            print(f"Error in _create_node_with_position: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
     
     def _connect_nodes(self, start_node, end_node):
         """连接两个节点"""
-        if start_node.outputs and end_node.inputs:
-            connection = Connection(
-                start_socket=start_node.outputs[0],
-                end_socket=end_node.inputs[0]
-            )
-            self._scene.addItem(connection.graphics_connection)
-            self._scene.connections.append(connection)
+        try:
+            if start_node.outputs and end_node.inputs:
+                connection = Connection(
+                    start_socket=start_node.outputs[0],
+                    end_socket=end_node.inputs[0]
+                )
+                self._scene.addItem(connection.graphics_connection)
+                self._scene.connections.append(connection)
+        except Exception as e:
+            print(f"Error in _connect_nodes: {e}")
+            import traceback
+            traceback.print_exc()
     
     def _add_node(self, node_type):
         """添加节点"""
-        from nodes import create_node
-        
-        # 获取视图中心位置
-        view_center = self._view.mapToScene(self._view.viewport().rect().center())
-        
-        # 创建节点
-        node = create_node(node_type, self._scene)
-        
-        if node:
-            # 设置位置
-            node.graphics_node.setPos(view_center)
+        try:
+            from nodes import create_node
             
-            # 添加到列表
-            self._nodes.append(node)
-            self._scene.nodes.append(node)
+            # 获取视图中心位置（添加安全检查）
+            view_center = QPointF(0, 0)
+            try:
+                if self._view and self._view.viewport():
+                    view_center = self._view.mapToScene(self._view.viewport().rect().center())
+            except Exception as e:
+                print(f"Warning: Could not get view center: {e}")
             
-            self.statusBar.showMessage(f"已添加节点: {node.NODE_NAME}")
+            # 创建节点
+            node = create_node(node_type, self._scene)
             
-            return node
-        
-        return None
+            if node:
+                # 设置位置
+                node.graphics_node.setPos(view_center)
+                
+                # 添加到列表
+                self._nodes.append(node)
+                self._scene.nodes.append(node)
+                
+                if hasattr(self, 'statusBar') and self.statusBar:
+                    self.statusBar.showMessage(f"已添加节点: {node.NODE_NAME}")
+                
+                return node
+            
+            return None
+            
+        except Exception as e:
+            print(f"Error in _add_node: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
     
     def _on_node_selected(self, node):
         """节点选中事件"""
-        self._parameter_panel.set_node(node)
-        self.statusBar.showMessage(f"选中节点: {node.title}")
+        try:
+            if node:
+                self._parameter_panel.set_node(node)
+                if hasattr(self, 'statusBar') and self.statusBar:
+                    self.statusBar.showMessage(f"选中节点: {node.title}")
+        except Exception as e:
+            print(f"Error in _on_node_selected: {e}")
+            import traceback
+            traceback.print_exc()
     
     def _on_delete_selected(self):
         """删除选中的节点"""
-        # 获取选中的图形项
-        selected_items = self._scene.selectedItems()
-        
-        for item in selected_items:
-            if hasattr(item, 'node'):
-                # 删除节点
-                node = item.node
-                node.remove()
-                
-                # 从列表中移除
-                if node in self._nodes:
-                    self._nodes.remove(node)
-                if node in self._scene.nodes:
-                    self._scene.nodes.remove(node)
-                
-                self.statusBar.showMessage(f"已删除节点: {node.title}")
+        try:
+            # 获取选中的图形项
+            selected_items = self._scene.selectedItems()
             
-            elif hasattr(item, 'connection'):
-                # 删除连接
-                connection = item.connection
-                connection.remove()
-                
-                if connection in self._scene.connections:
-                    self._scene.connections.remove(connection)
-                
-                self.statusBar.showMessage("已删除连接")
-        
-        # 清除参数面板
-        self._parameter_panel.set_node(None)
+            for item in selected_items:
+                try:
+                    if hasattr(item, 'node') and item.node:
+                        # 删除节点
+                        node = item.node
+                        node.remove()
+                        
+                        # 从列表中移除
+                        if node in self._nodes:
+                            self._nodes.remove(node)
+                        if node in self._scene.nodes:
+                            self._scene.nodes.remove(node)
+                        
+                        if hasattr(self, 'statusBar') and self.statusBar:
+                            self.statusBar.showMessage(f"已删除节点: {node.title}")
+                    
+                    elif hasattr(item, 'connection') and item.connection:
+                        # 删除连接
+                        connection = item.connection
+                        connection.remove()
+                        
+                        if connection in self._scene.connections:
+                            self._scene.connections.remove(connection)
+                        
+                        if hasattr(self, 'statusBar') and self.statusBar:
+                            self.statusBar.showMessage("已删除连接")
+                except Exception as e:
+                    print(f"Error deleting item: {e}")
+                    import traceback
+                    traceback.print_exc()
+            
+            # 清除参数面板
+            self._parameter_panel.set_node(None)
+            
+        except Exception as e:
+            print(f"Error in _on_delete_selected: {e}")
+            import traceback
+            traceback.print_exc()
     
     def _on_open_image(self):
         """打开图像"""
