@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (
     QSplitter, QGraphicsView, QGraphicsScene, QMenuBar, QMenu,
     QAction, QFileDialog, QMessageBox, QLabel, QStatusBar,
     QToolBar, QPushButton, QGroupBox, QFormLayout, QSpinBox,
-    QDoubleSpinBox, QSlider, QScrollArea, QFrame
+    QDoubleSpinBox, QSlider, QScrollArea, QFrame, QSizePolicy
 )
 from PyQt5.QtCore import Qt, QPointF, QRectF, pyqtSignal, QSize
 from PyQt5.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QFont, QIcon
@@ -24,6 +24,7 @@ class ImageLabel(QLabel):
         super().__init__()
         self.title = title
         self._pixmap = None
+        self._original_image = None  # 保存原始OpenCV图像
         self.setMinimumSize(400, 300)
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("""
@@ -35,46 +36,72 @@ class ImageLabel(QLabel):
         """)
         self.setText(f"[{title}]\n请加载图像")
         self.setFont(QFont("Microsoft YaHei", 12))
+        
+        # 设置大小策略，确保可以正确缩放
+        self.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding
+        )
+        self.setMinimumSize(300, 200)
     
     def set_image(self, image):
         """设置图像（OpenCV格式，BGR）"""
         if image is None:
             self._pixmap = None
+            self._original_image = None
             self.setText(f"[{self.title}]\n无图像")
+            self.setPixmap(QPixmap())
             return
+        
+        # 保存原始图像的副本
+        self._original_image = image.copy()
         
         # 转换为RGB格式
         if len(image.shape) == 3:
             image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
             h, w, ch = image_rgb.shape
             bytes_per_line = ch * w
-            q_image = QImage(image_rgb.data, w, h, bytes_per_line, QImage.Format_RGB888)
+            # 创建QImage并进行深拷贝，确保数据安全
+            q_image = QImage(image_rgb.data, w, h, bytes_per_line, QImage.Format_RGB888).copy()
         else:
             # 灰度图
             h, w = image.shape
             bytes_per_line = w
-            q_image = QImage(image.data, w, h, bytes_per_line, QImage.Format_Grayscale8)
+            # 创建QImage并进行深拷贝
+            q_image = QImage(image.data, w, h, bytes_per_line, QImage.Format_Grayscale8).copy()
         
         self._pixmap = QPixmap.fromImage(q_image)
         self._update_display()
     
     def _update_display(self):
         """更新显示"""
-        if self._pixmap is None:
+        if self._pixmap is None or self._pixmap.isNull():
             return
         
-        # 缩放到合适大小
+        # 获取可用的显示区域大小（减去边距）
+        # 使用contentsRect获取实际可用区域
+        available_size = self.contentsRect().size()
+        
+        # 确保可用大小是有效的
+        if available_size.width() <= 0 or available_size.height() <= 0:
+            # 如果可用大小无效，使用widget的大小减去一些边距
+            available_size = self.size() - QSize(20, 20)  # 减去边距
+        
+        # 缩放到适合可用区域的大小，保持宽高比
         scaled_pixmap = self._pixmap.scaled(
-            self.size() - self.contentsRect().size() + self._pixmap.size(),
+            available_size,
             Qt.KeepAspectRatio,
             Qt.SmoothTransformation
         )
+        
+        # 设置缩放后的图像
         self.setPixmap(scaled_pixmap)
         self.setText("")
     
     def resizeEvent(self, event):
         """大小改变事件"""
         super().resizeEvent(event)
+        # 窗口大小改变时重新缩放图像
         self._update_display()
 
 
