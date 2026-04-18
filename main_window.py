@@ -502,16 +502,26 @@ class ParameterPanel(QWidget):
     def _clear_content_layout(self):
         """安全清除内容布局"""
         try:
-            # 从后往前清除
+            # 从后往前清除，避免索引问题
             while self._content_layout.count() > 0:
-                item = self._content_layout.takeAt(0)
+                # 从最后一个位置移除
+                item = self._content_layout.takeAt(self._content_layout.count() - 1)
                 if item:
                     widget = item.widget()
                     if widget:
+                        # 先断开所有信号连接
+                        try:
+                            widget.blockSignals(True)
+                        except:
+                            pass
+                        # 从父项移除
                         widget.setParent(None)
+                        # 延迟删除
                         widget.deleteLater()
         except Exception as e:
             print(f"Error in _clear_content_layout: {e}")
+            import traceback
+            traceback.print_exc()
     
     def _update_parameter_panel(self):
         """更新参数面板"""
@@ -597,33 +607,32 @@ class ParameterPanel(QWidget):
             spinbox.setDecimals(2)
             spinbox.setValue(param_value)
             
-            # 使用内部类来管理控件状态，避免闭包问题
-            from functools import partial
-            
+            # 使用默认参数来捕获当前值，避免闭包问题
             # 滑块改变时更新数值框
-            def on_slider_changed(value):
+            def on_slider_changed(value, sb=spinbox):
                 if not self._updating_controls:
                     self._updating_controls = True
                     try:
-                        spinbox.blockSignals(True)
-                        spinbox.setValue(value / 100.0)
+                        sb.blockSignals(True)
+                        sb.setValue(value / 100.0)
                     finally:
-                        spinbox.blockSignals(False)
+                        sb.blockSignals(False)
                         self._updating_controls = False
             
             # 数值框改变时更新滑块
-            def on_spinbox_changed(value):
+            # 使用默认参数捕获 param_name 和 slider 的当前值
+            def on_spinbox_changed(value, sl=slider, name=param_name):
                 if not self._updating_controls:
                     self._updating_controls = True
                     try:
-                        slider.blockSignals(True)
-                        slider.setValue(int(value * 100))
+                        sl.blockSignals(True)
+                        sl.setValue(int(value * 100))
                     finally:
-                        slider.blockSignals(False)
+                        sl.blockSignals(False)
                         self._updating_controls = False
                     
                     # 应用到节点
-                    self._on_float_param_changed(param_name, value)
+                    self._on_float_param_changed(name, value)
             
             slider.valueChanged.connect(on_slider_changed)
             spinbox.valueChanged.connect(on_spinbox_changed)

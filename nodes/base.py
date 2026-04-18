@@ -1,6 +1,7 @@
 from PyQt5.QtWidgets import (
     QGraphicsItem, QGraphicsRectItem, QGraphicsPathItem,
-    QGraphicsSceneMouseEvent, QGraphicsSceneHoverEvent
+    QGraphicsSceneMouseEvent, QGraphicsSceneHoverEvent,
+    QStyle
 )
 from PyQt5.QtCore import Qt, QPointF, QRectF, pyqtSignal, QObject
 from PyQt5.QtGui import (
@@ -40,6 +41,10 @@ class Socket:
         
         # 图形项
         self.graphics_socket = GraphicsSocket(self)
+        
+        # 设置父项为节点的图形项
+        if self.node.graphics_node:
+            self.graphics_socket.setParentItem(self.node.graphics_node)
         
         # 设置位置
         self.update_position()
@@ -285,7 +290,7 @@ class GraphicsConnection(QGraphicsPathItem):
     def paint(self, painter, option, widget=None):
         """绘制连接"""
         # 降低选择状态的影响
-        option.state &= ~QPainterPath.ItemIsSelected
+        option.state &= ~QStyle.State_Selected
         
         # 根据状态选择画笔
         if self.isSelected():
@@ -473,7 +478,7 @@ class GraphicsNode(QGraphicsItem):
     def paint(self, painter, option, widget=None):
         """绘制节点"""
         # 降低选择状态的影响
-        option.state &= ~QPainterPath.ItemIsSelected
+        option.state &= ~QStyle.State_Selected
         
         # 绘制标题栏背景
         path_title = QPainterPath()
